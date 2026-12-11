@@ -146,7 +146,10 @@ IOReturn RTLBluetoothFirmware::dropFwToRom(int maxAttempts)
 // Wait for the chip to answer HCI, then get it into ROM mode.
 IOReturn RTLBluetoothFirmware::ensureRomMode(RtlLocalVersion *out)
 {
+    uint32_t savedCtrl = m_ctrlTimeoutMs;
+    m_ctrlTimeoutMs = 1500;
     IOReturn ret = readLocalVersionRetry(out, READY_MAX_ATTEMPTS);
+    m_ctrlTimeoutMs = savedCtrl;
     if (ret != kIOReturnSuccess) {
         IOLog(DRV ": chip never answered HCI Read Local Version\n");
         return ret;
@@ -472,7 +475,7 @@ void RTLBluetoothFirmware::closeUSB()
 
 void RTLBluetoothFirmware::bestEffortShutdownFw(IOService *provider)
 {
-    // HCI reset + drop to ROM + deconfigure, ~3 s budget.
+    // HCI reset + verified drop to ROM, ~3 s budget.
     uint32_t savedCtrl = m_ctrlTimeoutMs;
     uint32_t savedEvt  = m_evtTimeoutMs;
     m_ctrlTimeoutMs = 1200;
@@ -502,8 +505,19 @@ void RTLBluetoothFirmware::bestEffortShutdownFw(IOService *provider)
         uint8_t  evt[EVT_BUF_CAP];
         uint32_t len = 0;
         hciEvt(evt, sizeof(evt), &len);
-        hciCmd(RTL_OP_DROP_FW, nullptr, 0);
         IOSleep(300);
+
+        bool dropped = false;
+        for (int attempt = 0; attempt < 2 && !dropped; attempt++) {
+            if (hciCmd(RTL_OP_DROP_FW, nullptr, 0) == kIOReturnSuccess) {
+                IOSleep(300);
+                RtlLocalVersion ver = {};
+                dropped = readLocalVersion(&ver) == kIOReturnSuccess && isRomMode(ver);
+            }
+            if (!dropped)
+                IOSleep(300);
+        }
+        IOLog(DRV ": shutdown — drop fw to ROM %s\n", dropped ? "ok" : "FAILED");
 
         StandardUSB::DeviceRequest req = {};
         req.bmRequestType = 0x00;
@@ -514,11 +528,6 @@ void RTLBluetoothFirmware::bestEffortShutdownFw(IOService *provider)
         uint8_t  dummy = 0;
         uint32_t transferred = 0;
         m_device->deviceRequest(this, req, &dummy, transferred, m_ctrlTimeoutMs);
-
-        // Deconfigure (USB deauthorize equivalent) so next boot enumerates clean.
-        IOReturn cfgRet = m_device->setConfiguration(0, false);
-        IOLog(DRV ": shutdown — HCI reset + fw dropped to ROM, "
-              "deconfigure ret=0x%08X\n", cfgRet);
     }
 
     if (openedHere)
