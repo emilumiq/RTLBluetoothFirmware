@@ -97,6 +97,7 @@ private:
     IOReturn    readLocalVersionRetry(RtlLocalVersion *out, int maxAttempts);
     IOReturn    readBdAddr(uint8_t out[6]);
     void        drainStaleEvents();
+    void        clearExternalDongleFailed();
     IOReturn    setupEventTransport();
     void        bestEffortShutdownFw(IOService *provider);
 

@@ -74,6 +74,7 @@ bool RTLBluetoothFirmware::start(IOService *provider)
     }
 
     s_usbResetCount = 0;
+    clearExternalDongleFailed();
 
     // Handles are closed above; stay attached passively for ioreg diagnostics.
     setProperty("RTL-Status", "firmware uploaded");
@@ -89,6 +90,26 @@ bool RTLBluetoothFirmware::start(IOService *provider)
     IOLog(DRV ": done — device released for the Bluetooth stack\n");
     registerService();
     return true;
+}
+
+void RTLBluetoothFirmware::clearExternalDongleFailed()
+{
+    // A failed boot init leaves this set in NVRAM; bluetoothd then skips the
+    // external-dongle search on every restart until OpenCore reseeds it.
+    OSDictionary *match = IOService::serviceMatching("IODTNVRAM");
+    if (!match)
+        return;
+    IOService *nvram = IOService::copyMatchingService(match);
+    match->release();
+    if (!nvram)
+        return;
+    uint8_t zero = 0;
+    OSData *data = OSData::withBytes(&zero, 1);
+    if (data) {
+        nvram->setProperty("bluetoothExternalDongleFailed", data);
+        data->release();
+    }
+    nvram->release();
 }
 
 void RTLBluetoothFirmware::stop(IOService *provider)
